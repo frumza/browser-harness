@@ -1,0 +1,98 @@
+# chatgpt.com — sending prompts
+
+## The gotcha
+
+ChatGPT's composer is a ProseMirror contenteditable, NOT a plain textarea. Two
+implications:
+
+1. `editor.value = "..."` does nothing. You need `document.execCommand('insertText', ...)` after `editor.focus()`.
+2. **`button.click()` on the send button silently no-ops** — ChatGPT's React
+   handler is hooked to KEYBOARD events on the editor, not to synthetic
+   `MouseEvent`s on the button. The button enables visually but clicking it
+   programmatically doesn't trigger the send.
+
+## What works
+
+```js
+// Inject the prompt
+const editor = document.querySelector('#prompt-textarea')
+  || document.querySelector('[contenteditable="true"]');
+editor.focus();
+editor.innerHTML = '';
+document.execCommand('insertText', false, promptString);
+
+// Send via Enter key dispatch on the editor
+const ev = new KeyboardEvent('keydown', {
+  key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
+  bubbles: true, cancelable: true,
+});
+editor.dispatchEvent(ev);
+```
+
+## What DOESN'T work
+
+- `sendBtn.click()` — button enables visually but doesn't fire send
+- `sendBtn.dispatchEvent(new MouseEvent('click', ...))` — same
+- Setting `editor.textContent = "..."` — React state doesn't pick it up
+- Setting `editor.innerText = "..."` — same
+
+## File upload via DOM.setFileInputFiles
+
+Standard pattern, no ChatGPT-specific quirks:
+
+```python
+doc = cdp("DOM.getDocument", session_id=sid, depth=-1)
+root = doc["root"]["nodeId"]
+r = cdp("DOM.querySelector", session_id=sid, nodeId=root, selector="input[type='file']")
+cdp("DOM.setFileInputFiles", session_id=sid, files=[path], nodeId=r["nodeId"])
+# Wait ~1.5s for preview to render before sending the prompt
+```
+
+Multiple file inputs exist on the page (composer, settings, etc.). The first
+match is the composer input — the one that attaches to the next message.
+
+## Multi-tab parallel pattern
+
+To generate N images in parallel:
+
+1. Open N tabs via `new_tab("https://chatgpt.com/")` (sequential, fast)
+2. For each new tab: `attach_tab(target_id, make_current=False)` to get a session_id
+3. Per tab: upload file, inject prompt, dispatch Enter
+4. Per tab in parallel via ThreadPoolExecutor: poll for `main img` count to
+   increase, then `fetch()` the latest generated image's `src`, return as
+   base64 via `btoa(binary_string)`, write to disk
+
+Total time = max single-image gen time (~60-90s for GPT Image 2) + setup overhead.
+8 images in parallel ~= 2-3 minutes vs ~10 minutes serial.
+
+## Image download
+
+The generated image is an `<img>` with `alt` matching `/Generated/i`. Its `src`
+URL has auth tokens in query params — can't hand the URL out, but page-context
+`fetch()` works because cookies are present:
+
+```js
+(async () => {
+  const imgs = document.querySelectorAll('main img');
+  const gen = Array.from(imgs).filter(i => /generated/i.test(i.alt));
+  const latest = gen[gen.length - 1];
+  const res = await fetch(latest.src);
+  const buf = await res.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return {b64: btoa(bin), bytes: bytes.length};
+})()
+```
+
+Decode base64 server-side, write to disk.
+
+## Field-tested 2026-05-19
+
+- 10-slide Ihya comic strip generated in parallel via this pattern
+- Discovered button.click() no-op the hard way after the original send code
+  appeared to work (prompts injected, click returned true) but no message was
+  actually sent server-side
+- Manual Enter dispatch via JS unblocked all 8 tabs simultaneously
