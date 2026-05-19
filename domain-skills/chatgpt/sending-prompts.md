@@ -111,3 +111,48 @@ generation OR a visible error in the chat. Pattern to handle:
 
 The `close_tabs_by_url("chatgpt.com/c/")` cleanup pattern is correct after a
 SUCCESSFUL batch but should NOT fire during a rate-limit-failure path.
+
+## MANDATORY: Pass canonical product refs when prompt mentions product
+
+The most common quality regression on brand image gen is this one: a prompt
+mentions a product (sachet, pouch, can, jar, label) but no reference image
+gets uploaded — so the model FABRICATES a version of the product. The output
+looks superficially close to the brand but the fabricated product DRIFTS from
+the canonical design — wrong typography, invented mineral lists, made-up
+ornamental flourishes, wrong layout slots.
+
+Visible signs the model is fabricating product details:
+- Decorative ornamental motifs you've never seen on your real packaging
+- Mineral / nutritional callouts in different positions or with different content
+- Subtitle text the brand never wrote ("NO ARTIFICIAL SWEETENERS", invented tagline)
+- Typography position shifted from canonical layout
+- Weight / size callouts that don't match brand SKU spec
+- Gold rules / dividers in different positions or missing
+
+**RULE (non-negotiable):** if your prompt body mentions the product, the
+canonical product reference image MUST be uploaded as a CDP file input
+BEFORE the prompt is injected.
+
+```python
+def upload_ref(sid, ref_path):
+    doc = cdp("DOM.getDocument", session_id=sid, depth=-1)
+    root = doc["root"]["nodeId"]
+    r = cdp("DOM.querySelector", session_id=sid, nodeId=root, selector="input[type='file']")
+    cdp("DOM.setFileInputFiles", session_id=sid, files=[ref_path], nodeId=r["nodeId"])
+    time.sleep(1.5)  # let preview render before sending prompt
+```
+
+For brands with multiple SKU variants (different colors, flavors), pass the
+SKU-specific reference, not just a generic product photo. E.g., a quote tile
+featuring a Pomegranate Mint sachet should reference the Pomegranate Mint
+sachet asset, not the Mango Honey one.
+
+When a single asset shows multiple SKUs (e.g., variety pack pouch with all 4
+flavors visible), pass the variety pouch + ONE sachet as two refs — model
+uses both to lock the SKU family.
+
+**Field-tested 2026-05-19 (regression caught after the fact):** generated 5
+Ihya brand-artifact assets in parallel without product refs. All 5 came back
+with fabricated sachet/pouch designs — invented mineral lists, decorative
+gold flourishes, repositioned typography. Had to flag + plan to regenerate.
+Lesson codified here so next agent's first parallel batch doesn't repeat it.
