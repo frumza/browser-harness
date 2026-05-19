@@ -96,3 +96,18 @@ Decode base64 server-side, write to disk.
   appeared to work (prompts injected, click returned true) but no message was
   actually sent server-side
 - Manual Enter dispatch via JS unblocked all 8 tabs simultaneously
+
+## Rate limits (ChatGPT Pro)
+
+Image generation has a rolling rate limit of roughly **40 images per 3 hours**
+on ChatGPT Pro (as of 2026-05). Hitting the cap returns either a queued/delayed
+generation OR a visible error in the chat. Pattern to handle:
+
+1. Track successful gens per session — pause / kill the batch if approaching ~35.
+2. If a batch fails mid-flight with rate-limit signals (`Too many` / `rate limit`
+   visible in `document.body.innerText`), DO NOT auto-close pending tabs —
+   leave them open so the user can retry manually after the reset window.
+3. Resume time: ~2-3 hours from first hit (rolling window). Set a reminder.
+
+The `close_tabs_by_url("chatgpt.com/c/")` cleanup pattern is correct after a
+SUCCESSFUL batch but should NOT fire during a rate-limit-failure path.
