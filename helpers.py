@@ -192,6 +192,52 @@ def switch_tab(target_id):
     cdp("Target.activateTarget", targetId=target_id)
     sid = cdp("Target.attachToTarget", targetId=target_id, flatten=True)["sessionId"]
     _send({"meta": "set_session", "session_id": sid})
+
+
+# --- cleanup ---
+def close_tab(target_id):
+    """Close a tab by targetId. CDP Target.closeTarget. Returns True on success.
+
+    Use to clean up tabs you opened for a task. Always close tabs you opened
+    once you're done — leaving them open clutters the user's browser and
+    leaks memory if many are opened over a long session.
+
+    Pattern:
+
+        opened_targets = []
+        for slide in slides:
+            new_tab("https://example.com/")
+            tid = list_tabs(include_chrome=False)[-1]["targetId"]
+            opened_targets.append(tid)
+            # ... do work ...
+
+        for tid in opened_targets:
+            close_tab(tid)
+    """
+    try:
+        cdp("Target.closeTarget", targetId=target_id)
+        return True
+    except Exception:
+        return False
+
+
+def close_tabs_by_url(url_substring, dry_run=False):
+    """Close every tab whose URL contains the given substring. Returns the list
+    of targetIds closed (or that would be closed, if dry_run=True).
+
+    Useful pattern after a multi-tab parallel task:
+
+        # ... opened N chatgpt.com tabs, did work, saved outputs ...
+        close_tabs_by_url("chatgpt.com/c/")
+    """
+    matches = [t for t in list_tabs(include_chrome=False) if url_substring in t.get("url", "")]
+    if dry_run:
+        return [t["targetId"] for t in matches]
+    closed = []
+    for t in matches:
+        if close_tab(t["targetId"]):
+            closed.append(t["targetId"])
+    return closed
     _mark_tab()
     return sid
 

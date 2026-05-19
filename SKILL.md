@@ -81,6 +81,29 @@ PY
 - Invoke as `browser-harness` — it's on `$PATH`. No `cd`, no `uv run`.
 - First navigation is `new_tab(url)`, not `goto(url)` — `goto` runs in the user's active tab and clobbers their work.
 
+### Always clean up tabs you opened (MANDATORY)
+
+After a task is complete — outputs saved, data extracted, work done — close every tab you opened. Leaving them around clutters the user's browser, leaks memory, and makes the next session's `list_tabs()` noisy.
+
+```python
+# Pattern 1: track + close
+opened = []
+for item in items:
+    new_tab("https://example.com/")
+    opened.append(list_tabs(include_chrome=False)[-1]["targetId"])
+    # ... work ...
+
+# At task end:
+for tid in opened:
+    close_tab(tid)
+
+# Pattern 2: close by URL substring (cleanup after parallel ChatGPT tabs etc)
+close_tabs_by_url("chatgpt.com/c/")
+```
+
+**Never** leave tabs open at the end of a task. This is hygiene, not optional.
+Exception: a tab the user explicitly asked you to leave open for them to review.
+
 ### Multi-session tabs
 
 The harness now supports multiple attached target sessions at once.
