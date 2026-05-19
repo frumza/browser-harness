@@ -175,6 +175,45 @@ class Daemon:
         if meta == "pending_dialog": return {"dialog": self.dialog}
         if meta == "shutdown":    self.stop.set(); return {"ok": True}
 
+        # Multi-session: attach a secondary CDP session to a target.
+        # If make_current=True, also set as the default session.
+        if meta == "attach_target":
+            target_id = req.get("target_id")
+            make_current = req.get("make_current", False)
+            if not target_id:
+                return {"error": "attach_target: missing target_id"}
+            try:
+                r = await self.cdp.send_raw(
+                    "Target.attachToTarget",
+                    {"targetId": target_id, "flatten": True},
+                )
+                sid = r.get("sessionId")
+                if not sid:
+                    return {"error": "attach_target: no sessionId returned by CDP"}
+                if make_current:
+                    self.session = sid
+                try:
+                    await asyncio.wait_for(
+                        self.cdp.send_raw("Page.enable", session_id=sid), timeout=3
+                    )
+                except Exception:
+                    pass
+                return {"session_id": sid}
+            except Exception as e:
+                return {"error": f"attach_target failed: {e}"}
+
+        if meta == "detach_session":
+            sid = req.get("session_id")
+            if not sid:
+                return {"error": "detach_session: missing session_id"}
+            try:
+                await self.cdp.send_raw(
+                    "Target.detachFromTarget", {"sessionId": sid}
+                )
+                return {"ok": True}
+            except Exception as e:
+                return {"error": f"detach_session failed: {e}"}
+
         method = req["method"]
         params = req.get("params") or {}
         # Browser-level Target.* calls must not use a session (stale or otherwise).

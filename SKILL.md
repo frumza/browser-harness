@@ -335,7 +335,8 @@ The *durable* shape of the site — the map, not the diary. Focus on what the ne
 
 ## Gotchas (field-tested)
 
-<<<<<<< Updated upstream
+- **`cdp()` params are KEYWORD ARGS — never positional dict.** Easy footgun: many CDP wrappers (Playwright, Puppeteer) accept a positional dict. browser-harness does NOT — the 2nd positional binds to `session_id`. Guard in helpers.py now raises a clear TypeError if you pass a dict there, but the canonical usage is `cdp('DOM.getDocument', depth=-1)` not `cdp('DOM.getDocument', {'depth': -1})`. The symptom of the old bug was the cryptic CDP error `Message may have string 'sessionId' property` — that meant your params dict was being sent AS sessionId. Codified 2026-05-19.
+- **`attach_tab(target_id, make_current=False)` is implemented and works** — opens a secondary CDP session against the target without changing `self.session`. Use for multi-session workflows where you need to operate on two tabs simultaneously without focus-stealing. Returns the new session_id; pass it to helpers via `session_id=`. Pair with `detach_session(sid)` for cleanup. Daemon implementation added 2026-05-19 (was previously stub that raised `RuntimeError: 'method'`).
 - Omnibox popups are fake page targets. Filter chrome://omnibox-popup... and other internals when you need a real tab.
 - CDP target order != Chrome's visible tab-strip order. Use UI automation when the user means "the first/second tab I can see"; Target.activateTarget only shows a known target.
 - Default daemon sessions can go stale. ensure_real_tab() re-attaches to a real page.

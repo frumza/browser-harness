@@ -39,7 +39,29 @@ def _send(req):
 
 
 def cdp(method, session_id=None, **params):
-    """Raw CDP. cdp('Page.navigate', url='...'), cdp('DOM.getDocument', depth=-1)."""
+    """Raw CDP.
+
+    CDP params are passed as KEYWORD arguments, NOT as a positional dict.
+
+        ok  cdp('Page.navigate', url='https://example.com')
+        ok  cdp('DOM.getDocument', depth=-1)
+        ok  cdp('DOM.setFileInputFiles', files=[path], nodeId=nid, session_id=sid)
+        BAD cdp('DOM.getDocument', {'depth': -1})            # binds dict to session_id, cryptic CDP error
+        BAD cdp('DOM.getDocument', {'depth': -1}, session_id=sid)  # same trap
+
+    The footgun: many CDP wrappers (Playwright, Puppeteer) accept a positional
+    params dict. This one doesn't — and silently misroutes the dict to
+    session_id, which then fails downstream with 'Message may have string
+    sessionId property'. Guard below detects the mistake and raises a clear error.
+    """
+    if isinstance(session_id, dict):
+        sample = ", ".join(f"{k}={v!r}" for k, v in list(session_id.items())[:3])
+        raise TypeError(
+            f"cdp({method!r}, ...): params must be keyword arguments, not a positional dict.\n"
+            f"  You passed: cdp({method!r}, {session_id!r})\n"
+            f"  Did you mean: cdp({method!r}, {sample})  "
+            f"or  cdp({method!r}, **{session_id!r})?"
+        )
     return _send({"method": method, "params": params, "session_id": session_id}).get("result", {})
 
 
