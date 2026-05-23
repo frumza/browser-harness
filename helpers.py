@@ -257,19 +257,47 @@ def new_tab(url="about:blank"):
         goto(url)
     return tid
 
-def ensure_real_tab():
-    """Switch to a real user tab if current is chrome:// / internal / stale."""
+def ensure_real_tab(prefer_url_substr=None, warn_on_switch=True):
+    """Switch to a real user tab if current is chrome:// / internal / stale.
+
+    `prefer_url_substr`: if given, prefer a tab whose URL contains this string
+    over the first tab in list_tabs order. This avoids the silent footgun
+    where ensure_real_tab() grabs an unrelated tab (e.g. you have CF + Stripe
+    + Sentry open, and just navigated to CF, but ensure_real_tab picks Stripe
+    because that's whatever Chrome reports first).
+
+    `warn_on_switch`: print a one-line warning to stderr when we switch away
+    from the currently-attached tab. Helpful for debugging "why am I suddenly
+    on the wrong page" silent swaps. Pass False if you intentionally want a
+    fresh real tab without ceremony.
+    """
     tabs = list_tabs(include_chrome=False)
     if not tabs:
         return None
     try:
         cur = current_tab()
-        if cur["url"] and not cur["url"].startswith(INTERNAL):
-            return cur
+        cur_url = cur.get("url", "") if cur else ""
+        if cur_url and not cur_url.startswith(INTERNAL):
+            # Already on a real tab. If a preference was given and it matches,
+            # or no preference was given, stay put.
+            if not prefer_url_substr or prefer_url_substr in cur_url:
+                return cur
     except Exception:
-        pass
-    switch_tab(tabs[0]["targetId"])
-    return tabs[0]
+        cur_url = ""
+    # Pick target: matching preference if any, else first real tab.
+    target = None
+    if prefer_url_substr:
+        target = next((t for t in tabs if prefer_url_substr in t.get("url", "")), None)
+    if target is None:
+        target = tabs[0]
+    if warn_on_switch and cur_url and cur_url != target.get("url", ""):
+        import sys
+        print(
+            f"[browser-harness] ensure_real_tab: switching {cur_url!r} -> {target.get('url','')!r}",
+            file=sys.stderr,
+        )
+    switch_tab(target["targetId"])
+    return target
 
 def iframe_target(url_substr):
     """First iframe target whose URL contains `url_substr`. Use with js(..., target_id=...)."""
@@ -292,10 +320,38 @@ def wait_for_load(timeout=15.0, session_id=None):
     return False
 
 def js(expression, target_id=None, session_id=None):
-    """Run JS in the attached tab (default) or inside an iframe target (via iframe_target())."""
+    """Run JS in the attached tab (default) or inside an iframe target (via iframe_target()).
+
+    Note: `Runtime.evaluate` returns the value of the LAST EXPRESSION in the
+    script. Statements (`if`, `for`, `const x = 1`) don't produce completion
+    values. Multi-statement scripts that need a return MUST be wrapped in an
+    IIFE: `js("(() => { ... return foo; })()")`. Use `safe_js()` for an
+    auto-wrapping variant that takes a function body and returns its result.
+    """
     sid = session_id or (cdp("Target.attachToTarget", targetId=target_id, flatten=True)["sessionId"] if target_id else None)
     r = cdp("Runtime.evaluate", session_id=sid, expression=expression, returnByValue=True, awaitPromise=True)
     return r.get("result", {}).get("value")
+
+
+def safe_js(body, target_id=None, session_id=None):
+    """Run JS as a function body. Auto-wraps in an IIFE so multi-statement
+    scripts can `return foo` naturally.
+
+    Compare:
+        js("const btns = document.querySelectorAll('button'); btns.length")
+        # works because last expression is `btns.length`
+
+        js("const btns = document.querySelectorAll('button'); if (btns.length) { 'yes' }")
+        # returns None — `if` has no completion value
+
+        safe_js("const btns = document.querySelectorAll('button'); if (btns.length) return 'yes'; return 'no';")
+        # returns 'yes' or 'no'
+
+    Async bodies are supported (the wrapper is `async`), so you can `await`
+    fetch / Promise APIs from inside.
+    """
+    wrapped = "(async () => {\n" + body + "\n})()"
+    return js(wrapped, target_id=target_id, session_id=session_id)
 
 
 def browser_cookie_header(url=None, session_id=None):
@@ -645,6 +701,63 @@ def human_type(selector, text, session_id=None, min_ms=50, max_ms=150):
         # Use insertText for printable chars; routes through IME path so input events fire.
         cdp("Input.insertText", session_id=session_id, text=ch)
         time.sleep(_random.uniform(min_ms, max_ms) / 1000.0)
+
+
+def find_row_action(row_text, action_text="Add", session_id=None, target_id=None):
+    """Find an action button (Add / Delete / Edit / Save / Remove) inside a
+    table or list row whose text contains `row_text`. Returns a dict with
+    {x, y, found, row_context} or {found: False, candidates: [...]}.
+
+    Use case: a hostname list, contact list, integrations grid, or any table
+    where each row has a generic action button. The buttons are indistinguishable
+    from each other in the DOM — the row content is the differentiator.
+
+    Strategy: find buttons matching `action_text`, walk up to a row-like ancestor,
+    check if the ancestor text contains `row_text`. Return the visual center
+    of the matching button so callers can do `click(**find_row_action(...))`.
+
+    Example — pick the right "Add" link in a hostname picker:
+        target = find_row_action("dastaanstories.com", "Add")
+        if target["found"]:
+            material_click(target["x"], target["y"])
+        else:
+            print("not found, candidates:", target["candidates"])
+    """
+    body = f"""
+    const rowText = {row_text!r};
+    const actionText = {action_text!r};
+    const buttons = Array.from(document.querySelectorAll('button, a, [role=button]'));
+    const candidates = buttons.filter(b => b.textContent.trim() === actionText);
+    if (!candidates.length) {{
+        return {{ found: false, candidates: [], reason: 'no buttons match action_text' }};
+    }}
+    const matches = [];
+    for (const btn of candidates) {{
+        let p = btn.parentElement;
+        for (let depth = 0; depth < 8 && p; depth++) {{
+            const txt = p.textContent || '';
+            if (txt.includes(rowText) && txt.length < 500) {{
+                const r = btn.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0) {{
+                    matches.push({{
+                        x: Math.round(r.left + r.width / 2),
+                        y: Math.round(r.top + r.height / 2),
+                        depth: depth,
+                        row_context: txt.substring(0, 150).replace(/\\s+/g, ' ').trim(),
+                    }});
+                }}
+                break;
+            }}
+            p = p.parentElement;
+        }}
+    }}
+    if (!matches.length) {{
+        return {{ found: false, candidates: candidates.length, reason: 'no row contains row_text' }};
+    }}
+    matches.sort((a, b) => a.depth - b.depth);
+    return {{ found: true, ...matches[0], total_matches: matches.length }};
+    """
+    return safe_js(body, target_id=target_id, session_id=session_id) or {"found": False, "reason": "safe_js returned null"}
 
 
 def http_get(url, headers=None, timeout=20.0):

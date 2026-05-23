@@ -1,20 +1,12 @@
 ---
-<<<<<<< Updated upstream
-name: browser
-description: Direct browser control via CDP. Use when the user wants to automate, scrape, test, or interact with web pages. Connects to the user's already-running Chrome.
-=======
 name: browser-harness
-description: Direct browser control via CDP. Use when the user wants to automate, scrape, test, or interact with web pages. Connects to the user's already-running Chrome. NOTE — for new tasks, evaluate Stagehand v3 (Browserbase) or `autobrowse` skill first; this harness remains the fallback for tasks needing real-Chrome session, custom CDP, or anti-bot detection routing.
->>>>>>> Stashed changes
+description: Direct browser control via CDP. Use when the user wants to automate, scrape, test, or interact with web pages. Connects to the user's already-running Chrome. For new tasks, evaluate Stagehand v3 or `autobrowse` first; browser-harness remains the fallback for real-Chrome session, custom CDP, or anti-bot routing.
 ---
 
 # browser-harness
 
 Direct browser control via CDP. For task-specific edits, use `agent-workspace/agent_helpers.py`. For setup, install, or connection problems, read install.md.
 
-<<<<<<< Updated upstream
-Domain skills (community-contributed per-site playbooks under `agent-workspace/domain-skills/`) are off by default. Set `BH_DOMAIN_SKILLS=1` to enable them; see the bottom section.
-=======
 ## Tier decision tree (April 2026 — pick the right tool first)
 
 **Tier 0 — Is there a JSON API?** Before any browser tool, check if the site exposes a JSON endpoint. HuggingFace, Reddit, GitHub, most modern sites do. `curl + jq` beats any browser tool (~150ms vs 3-10s, zero LLM cost). Per the "bulk HTTP" pattern in `## What actually works` below.
@@ -59,7 +51,6 @@ The `autobrowse` skill layers Browserbase's cloud (anti-detection proxies, sessi
 These are the cases where you stay in browser-harness. Everything else, try Stagehand first.
 
 ## Fast start
->>>>>>> Stashed changes
 
 **If `BH_DOMAIN_SKILLS=1` and the task is site-specific, read every file in the matching `agent-workspace/domain-skills/<site>/` directory before inventing an approach.**
 
@@ -73,13 +64,9 @@ print(page_info())
 PY
 ```
 
-<<<<<<< Updated upstream
-- Invoke as browser-harness — it's on $PATH. No cd, no uv run.
-- Use the heredoc form for every multi-line command. It prevents shell quote mangling inside Python strings and JavaScript snippets.
-- First navigation is new_tab(url), not goto_url(url) — goto runs in the user's active tab and clobbers their work.
-=======
 - Invoke as `browser-harness` — it's on `$PATH`. No `cd`, no `uv run`.
-- First navigation is `new_tab(url)`, not `goto(url)` — `goto` runs in the user's active tab and clobbers their work.
+- Use the heredoc form for every multi-line command. It prevents shell quote mangling inside Python strings and JavaScript snippets.
+- First navigation is `new_tab(url)`, not `goto(url)` or `goto_url(url)` — `goto` runs in the user's active tab and clobbers their work.
 
 ### Always clean up tabs you opened (MANDATORY)
 
@@ -178,7 +165,6 @@ Stealth alone will NOT defeat DataDome — it correlates TLS + IP + behavioral
 signals beyond JS runtime. The realistic win is **detect-and-route**: surface the
 block via `is_blocked()`, then fall back per `domain-skills/datadome-blocked.md`
 (escalate to `/chrome`, change target platform, or use a paid solver).
->>>>>>> Stashed changes
 
 ## Tool call shape
 
@@ -213,28 +199,6 @@ start_remote_daemon prints liveUrl and auto-opens it in the local browser (if a 
 
 Profiles (cookies-only login state) live in interaction-skills/profile-sync.md — covers list_cloud_profiles(), the chat-driven "which profile?" pattern, and sync_local_profile() for uploading a local Chrome profile.
 
-<<<<<<< Updated upstream
-## Interaction skills
-
-If you start struggling with a specific mechanic while navigating, look in interaction-skills/ for helpers. They cover reusable UI mechanics like dialogs, tabs, dropdowns, iframes, and uploads. The available interaction skills are:
-- connection.md
-- cookies.md
-- cross-origin-iframes.md
-- dialogs.md
-- downloads.md
-- drag-and-drop.md
-- dropdowns.md
-- iframes.md
-- network-requests.md
-- print-as-pdf.md
-- profile-sync.md
-- screenshots.md
-- scrolling.md
-- shadow-dom.md
-- tabs.md
-- uploads.md
-- viewport.md
-=======
 ### Local headless browser
 
 For a detached local browser with no visible window, use the separate-profile launcher:
@@ -268,7 +232,18 @@ PY
 
 After cloning the repo, search `domain-skills/` first for the domain you are working on before inventing a new approach.
 
-Only if you start struggling with a specific mechanic while navigating, look in `interaction-skills/` for helpers. The available interaction skills are:
+**Pick the right click + type primitive before navigating any React / Material / Tailwind dashboard.** The zero-gap `click()` and bare `type_text()` silently no-op on most modern SPA components — the page looks unresponsive even though your CDP call returned 200. Reach for these instead:
+
+| You want to... | Use |
+|---|---|
+| Click a Material / React-controlled button (Google, Cloudflare, Stripe, Vercel dashboards) | `material_click(x, y)` — 50ms gap fires the pointerdown handler |
+| Type into a Material / React-controlled input | `material_type(x, y, "...")` — click + 400ms settle + insertText |
+| Press Enter / Tab / Arrow / Escape | `press_key("Enter")` |
+| Click "Add" / "Delete" inside a specific row of a table | `find_row_action(row_text, "Add")` then `material_click(**result)` |
+| Run multi-statement JS that needs to `return foo` | `safe_js(body)` — auto-wraps in IIFE; plain `js()` only returns last-expression value |
+| Stay pinned to a specific tab when other tabs are open | `ensure_real_tab(prefer_url_substr="...")` — silent swaps were a footgun |
+
+Only if you still struggle with a specific mechanic, look in `interaction-skills/` for helpers. The available interaction skills are:
 - `cookies.md`
 - `cross-origin-iframes.md`
 - `dialogs.md`
@@ -332,7 +307,6 @@ The *durable* shape of the site — the map, not the diary. Focus on what the ne
 - **Raw pixel coordinates.** They break on viewport, zoom, and layout changes. Describe how to *locate* the target (selector, `scrollIntoView`, `aria-label`, visible text) — never where it happened to be on your screen.
 - **Run narration** or step-by-step of the specific task you just did.
 - **Secrets, cookies, session tokens, user-specific state.** `domain-skills/` is shared and public.
->>>>>>> Stashed changes
 
 ## What actually works
 
@@ -370,7 +344,6 @@ The *durable* shape of the site — the map, not the diary. Focus on what the ne
 - Use screenshots to drive exploration. They are often the fastest way to find the next click target, notice hidden blockers, and decide if a selector is even worth writing.
 - Prefer compositor-level actions over framework hacks. Try screenshots, coordinate clicks, and raw key input before adding DOM-specific workarounds.
 - If you need framework-specific DOM tricks, check interaction-skills/ first. That is where dropdown, dialog, iframe, shadow DOM, and form-specific guidance belongs.
-=======
 - **Multi-agent daemon collision — use a unique `BU_NAME` when another agent is running.** If a second client (another Claude session, a Codex tab, an autobrowse run) is also using `BU_NAME=default`, both share `/tmp/bu-default.sock` and race for the daemon's `current_session`. Symptom: your `screenshot()`/`click()`/`page_info()` randomly returns content from the OTHER agent's tab, and your inputs land on unrelated pages. The cause is two clients writing to one current_session pointer. Fix: `export BU_NAME=<unique-task-name>` before the first call (e.g. `BU_NAME=hale_audience_build`). That spawns a separate daemon at `/tmp/bu-hale_audience_build.sock`, attached to the same Chrome but with its own session map. Don't try to fix the race by passing `session_id=` to every call — the foreign daemon will still grab focus mid-operation. Isolated daemons are the only durable fix.
 - **Material / Polymer / Angular components ignore zero-gap clicks.** `click()` does mousePressed + mouseReleased back-to-back. Google Ads, GA4, Workspace admin, and other Material apps treat that as a phantom interaction and no-op. Use `material_click(x, y)` (50ms gap) for checkboxes/FABs and `material_type(x, y, text)` (click + 400ms settle + insertText) for text inputs. See `interaction-skills/material-ui.md`.
 - **Chrome 144+ `chrome://inspect/#remote-debugging` does NOT serve `/json/version`.** Read `DevToolsActivePort` instead.
@@ -397,20 +370,17 @@ The *durable* shape of the site — the map, not the diary. Focus on what the ne
 - **Use screenshots to drive exploration.** They are often the fastest way to find the next click target, notice hidden blockers, and decide if a selector is even worth writing.
 - **Prefer compositor-level actions over framework hacks.** Try screenshots, coordinate clicks, and raw key input before adding DOM-specific workarounds.
 - **If you need framework-specific DOM tricks, check `interaction-skills/` first.** That is where dropdown, dialog, iframe, shadow DOM, and form-specific guidance belongs.
->>>>>>> Stashed changes
 
 ## Domain skills (opt-in)
 
-<<<<<<< Updated upstream
 Only applies when `BH_DOMAIN_SKILLS=1`. Otherwise ignore — `agent-workspace/domain-skills/` is dormant and `goto_url` won't surface skill files.
 
 When enabled, search `agent-workspace/domain-skills/<host>/` before inventing an approach. `goto_url` returns up to 10 skill filenames for the navigated host.
 
 If you learn anything non-obvious — a private API, stable selector, framework quirk, URL pattern, hidden wait, or site-specific trap — open a PR to `agent-workspace/domain-skills/<site>/`. Capture the durable shape of the site (the map, not the diary). Don't write pixel coordinates (break on layout), task narration, or secrets — the directory is public.
-=======
+
 - `interaction-skills/` holds reusable UI mechanics such as dialogs, tabs, dropdowns, iframes, and uploads.
 - `domain-skills/` holds site-specific workflows and should be updated when you discover reusable patterns for a website.
 
 ## See also
 - [[cracked_os_architecture]]
->>>>>>> Stashed changes
